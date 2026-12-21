@@ -1,6 +1,6 @@
 /* Service worker: the app opens offline once it has been opened online.
    Change VERSION on every release so buyers get the update ("free updates arrive by themselves"). */
-const VERSION = 'dp-app-1.0.1';
+const VERSION = 'dp-app-1.0.2';
 const FILES = ['./', './index.html', './js/engine.js', './js/store.js', './js/app.js', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {

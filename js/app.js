@@ -5,7 +5,7 @@
   const Q = new URLSearchParams(location.search);
   const DEMO = Q.has('demo');
   const FIXED = Q.get('today');                                   // for screenshots and tests only
-  const SHOP_URL = 'https://sheetmeadow.etsy.com';               // TODO: the app's own listing once it is live
+  const SHOP_URL = 'https://www.etsy.com/listing/4645540058';
   const T = () => FIXED ? E.dn(FIXED) : E.localToday();
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
