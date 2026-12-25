@@ -105,7 +105,7 @@
    *  order, so the last one is the smaller final payment. Returns [{due, amount, key, paid}]. */
   function debtPayments(d, a, z, s) {
     const out = [], pk = (s && s.paid) || {}, logged = {};
-    ((s && s.payments) || []).forEach(p => { if (p.key) logged[p.key] = (logged[p.key] || 0) + p.amount; });
+    ((s && s.payments) || []).forEach(p => { if (p.key) logged[p.key] = (logged[p.key] || 0) + (p.shown != null ? p.shown : p.amount); });
     const start = d.startDate ? dn(d.startDate) : null;
     if (d.bnpl) {
       // what is left is owed on the LAST unticked instalments (earlier ones were paid before, even if not ticked)
@@ -163,18 +163,39 @@
       debtPayments(d, lo, hi, s).forEach(x => { if (placeIndex(P, x.due, d.payBefore) === i)
         lines.push({ kind: 'debt', debt: d, name: d.name + (d.bnpl ? ' instalment' : ' minimum'), due: x.due, amount: x.amount, key: x.key, paid: x.paid, counted: x.amount }); });
     }
-    lines.sort((a, b) => (a.due ?? 1e9) - (b.due ?? 1e9));
     const ck = (s.checks || {})[iso(start)] || {};
+    const reset = ck.reset || null;                          // the buyer typed a bank balance in this check (catch-up)
+    if (reset) {
+      const gone = new Set(reset.gone), late = new Set(reset.late);
+      const have = new Set(lines.map(l => l.key));
+      (reset.added || []).forEach(a => { const l = !have.has(a.key) && storedLine(s, a); if (l) lines.push(Object.assign(l, { counted: l.amount })); });
+      lines.forEach(l => {
+        if (l.kind === 'setaside') l.counted = 0;             // covered by reset.pot
+        else if (gone.has(l.key)) l.counted = l.paid ? 0 : l.amount;   // the balance already has it, unless it's unticked again
+        else if (l.kind === 'potbill') l.counted = late.has(l.key) ? l.amount : 0;
+        if (late.has(l.key) && !l.paid) l.late = true;
+      });
+    }
+    lines.sort((a, b) => (a.due ?? 1e9) - (b.due ?? 1e9));
     const usual = s.pay.amount;
     const payAmt = ck.amount != null ? ck.amount : usual;
     const bills = r2(lines.reduce((t, l) => t + l.counted, 0));
-    const extra = extraPerCheck(s);
-    const save = s.pay.save || 0;
-    const carried = ck.carried || 0;
+    const extra = reset ? reset.extra : extraPerCheck(s);
+    const save = reset ? reset.save : s.pay.save || 0;
+    const pot = reset ? reset.pot : 0;
+    const carried = reset ? 0 : ck.carried || 0;
     const spends = (s.spends || []).filter(x => { const t = dn(x.date); return t >= start && t < next; });
-    const spent = r2(spends.reduce((t, x) => t + x.amount, 0));
-    const plan = r2(payAmt + carried - bills - save - extra);
-    return { start, next, pay: payAmt, usual, payEntered: ck.amount != null, carried, lines, bills, save, extra, spends, spent, plan, left: r2(plan - spent) };
+    const inBalance = new Set(reset ? reset.spends : []);     // logged before the balance was typed: it's in the balance
+    const spent = r2(spends.reduce((t, x) => t + (inBalance.has(x.id) ? 0 : x.amount), 0));
+    const base = reset ? reset.balance + (reset.payLate ? payAmt : 0) : payAmt + carried;
+    const plan = r2(base - bills - save - extra - pot);
+    return { start, next, pay: payAmt, usual, payEntered: ck.amount != null, carried, lines, bills, save, extra, pot, reset, spends, spent, plan, left: r2(plan - spent) };
+  }
+  /** A bill or debt payment kept by a catch-up, as a check line. null if its bill or debt was deleted. */
+  function storedLine(s, a) {
+    const bill = a.bill && s.bills.find(b => b.id === a.bill), debt = a.debt && s.debts.find(d => d.id === a.debt);
+    if (!bill && !debt) return null;
+    return Object.assign({ kind: a.kind, name: a.name, due: a.due, amount: a.amount, key: a.key, paid: !!(s.paid || {})[a.key] }, bill ? { bill } : { debt });
   }
   const extraPerCheck = s => r2((s.plan.extra || 0) * 12 / CHECKS_PER_YEAR[s.pay.freq]);
 
@@ -184,6 +205,12 @@
     const P = paydays(s.pay, c0.start - 130, c0.start + 340);
     const i = P.indexOf(c0.start);
     const cur = checkDetail(s, P, i);
+    // a late bill from an earlier catch-up stays until it's ticked; its money was kept aside then, so it isn't counted again
+    Object.keys(s.checks || {}).filter(k => k < iso(cur.start) && s.checks[k].reset).forEach(k => {
+      const r = s.checks[k].reset;
+      (r.lateLines || []).forEach(a => { const l = !cur.lines.some(x => x.key === a.key) && storedLine(s, a);
+        if (l && !l.paid) cur.lines.unshift(Object.assign(l, { counted: 0, late: true })); });
+    });
     const prev = checkDetail(s, P, i - 1);
     const nxt = checkDetail(s, P, i + 1);
     const dleft = cur.next - t;                       // today up to the day before payday

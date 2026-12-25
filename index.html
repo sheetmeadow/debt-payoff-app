@@ -343,6 +343,20 @@ body.locked { overflow:hidden; }
   .cal .d { min-height:70px; }
   .cal .dot .lg { display:inline !important; } .cal .dot .sh { display:none !important; }
 }
+/* ---------- catch-up step (v1.1) ---------- */
+.cu-card .btnrow { margin-top:4px; } .cu-card .btn { flex:none; } .cu-card .ic svg { stroke-width:2.6; }
+.cu-links { display:flex; flex-wrap:wrap; gap:0 18px; }
+.cu-row { display:flex; gap:12px; align-items:center; width:100%; min-height:60px; padding:8px 0; background:none; border:0; border-top:1px solid var(--line); text-align:left; }
+.cu-rows { margin-top:12px; } .cu-amt { position:relative; } .cu-amt > span { position:absolute; left:15px; top:50%; transform:translateY(-50%); font-size:34px; font-weight:800; letter-spacing:-1px; color:var(--ink); } .latet { color:var(--accInk); background:var(--accSoft); border-radius:4px; padding:0 4px; }
+.cu-row .g { flex:1; min-width:0; font-size:15px; line-height:1.3; } .cu-row small { display:block; font-size:13px; color:var(--muted); }
+.cu-row .chev { font-size:22px; color:var(--muted); width:12px; transition:transform .15s; } .cu-row .chev.o { transform:rotate(90deg); }
+.cu-ic { width:26px; height:26px; border-radius:50%; background:var(--soft); color:var(--pri); display:grid; place-items:center; font-weight:800; flex:none; }
+.cu-in { background:var(--bg); border:var(--cardBorder); border-radius:14px; padding:4px 12px; margin:0 0 10px; }
+.cu-res { display:flex; justify-content:space-between; align-items:center; gap:10px; background:var(--soft); border-radius:16px; padding:12px 16px; margin-top:6px; }
+.cu-res .v { font-size:36px; font-weight:800; letter-spacing:-1px; color:var(--pri); line-height:1.1; } .cu-res .v small { font-size:16px; font-weight:650; letter-spacing:0; }
+.cu-res.short { background:var(--accSoft); } .cu-res.short .v, .cu-res.short .small { color:var(--accInk); }
+[data-theme="white"] .cu-res { border:2px solid #000; }
+.btn[disabled] { opacity:.5; }
 </style>
 </head>
 <body>

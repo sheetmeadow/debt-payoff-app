@@ -16,7 +16,7 @@
   const PAY_FREQS = ['weekly', 'biweekly', 'fourweekly', 'semimonthly', 'monthly'];
   const PAY_CHIP = { weekly: 'Weekly', biweekly: 'Every 2 weeks', fourweekly: 'Every 4 weeks', semimonthly: 'Twice a month', monthly: 'Monthly' };
 
-  let s = S.load(DEMO, T());
+  let s = S.load(DEMO, FIXED && Q.get('sample') ? E.dn(Q.get('sample')) : T());   // sample=: test option, a sample budget last used on that day
   const ui = { s: 'today', why: false, sheet: null, F: {}, billsTab: 'check', checkOff: 0, calOff: 0, setup: null, drag: null, ret: null };
 
   /* ---------------- formatting ---------------- */
@@ -58,6 +58,7 @@
     settings: '<svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+    back: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.6 5.9"/><path d="M4 18v-5h5"/></svg>',
     alert: '<svg viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.5v.1"/></svg>',
     coffee: '<svg viewBox="0 0 24 24"><path d="M5 9h11v5a4 4 0 01-4 4H9a4 4 0 01-4-4zM16 10h1.5a2.5 2.5 0 010 5H16M8 3v3M12 3v3"/></svg>',
     food: '<svg viewBox="0 0 24 24"><path d="M7 3v8M5 3v5a2 2 0 004 0V3M7 11v10M17 3c-2 2-2.5 5-2.5 8h2.5v10"/></svg>',
@@ -142,22 +143,27 @@
       <button class="btn" style="margin-top:14px" onclick="A.setupStart()">Set up my pay (1 minute)</button></div>`;
     const v = E.today(s, t), c = v.cur;
     const pl = planNow();
-    const prevKey = E.iso(v.prev.start);
-    const showLeft = v.prev.left >= 1 && pl && !(s.checks[prevKey] && s.checks[prevKey].leftover) && v.prev.start >= E.dn(s.createdAt.slice(0, 10)) - (s.sample ? 400 : 0) - 1;
+    const away = S.awayInfo(s, t), rs = c.reset;
+    const showLeft = v.prev.left >= 1 && pl && S.leftoverOk(s, v) && v.prev.start >= E.dn(s.createdAt.slice(0, 10)) - (s.sample ? 400 : 0) - 1;
     const due = c.lines.filter(l => l.kind !== 'setaside');
     const sets = c.lines.filter(l => l.kind === 'setaside');
     // pace: what a steady spender would have spent by the end of today, against what was spent
-    const len = Math.max(1, c.next - c.start), elapsed = Math.min(len, Math.max(0, t - c.start) + 1);
+    const from = rs ? E.dn(rs.date) : c.start;                // after a catch-up the pace starts on that day
+    const len = Math.max(1, c.next - from), elapsed = Math.min(len, Math.max(0, t - from) + 1);
     const expected = c.plan > 0 ? c.plan * elapsed / len : 0;
     const spentPct = c.plan > 0 ? Math.min(100, Math.max(0, c.spent / c.plan * 100)) : 100;
     const expPct = c.plan > 0 ? Math.min(100, expected / c.plan * 100) : 0;
     const diff = c.spent - expected, tol = Math.max(10, c.plan * 0.03);
-    const pace = v.over > 0 ? `<div class="pace over">${IC.alert}${money(v.over, 'auto')} over for this paycheck</div>`
+    const pace = away.away ? `<div class="pace over">Nothing logged since ${fmtD(away.since)}</div>`
+      : v.over > 0 ? `<div class="pace over">${IC.alert}${money(v.over, 'auto')} over for this paycheck</div>`
+      : rs && from === t && !c.spent ? `<div class="pace">${IC.check}Caught up today</div>`
       : diff > tol ? `<div class="pace over">${IC.alert}${money(diff)} over pace</div>`
       : diff < -tol ? `<div class="pace">${IC.check}${money(-diff)} under pace</div>`
       : `<div class="pace">${IC.check}On pace</div>`;
     let h = header(greet(), fmtDWL(t)) + `<div class="grid2"><div>`;
-    if (s.pay.variable && !c.payEntered) h += `<div class="card warn"><h2>Payday ${fmtD(c.start)}: how much came in?</h2>
+    if (away.away) h += `<div class="note cu-card"><div class="ic">${IC.back}</div><div><span class="nt">Been away? Type your bank balance</span>Your number starts fresh from today. No need to fill in the days you missed.
+      <div class="btnrow"><button class="btn" onclick="A.catchOpen()">Catch up</button><button class="btn ghost" onclick="A.upToDate()">I'm up to date</button></div></div></div>`;
+    if (s.pay.variable && !c.payEntered && !away.away && (!rs || rs.payLate)) h += `<div class="card warn"><h2>Payday ${fmtD(c.start)}: how much came in?</h2>
       <div class="small">Your pay changes each check. Type what landed in your bank.</div>
       <div class="quick" style="margin-top:10px"><input class="field" id="vpay" inputmode="decimal" value="${s.pay.amount}" aria-label="Pay that came in"><button class="btn" onclick="A.setPay('${E.iso(c.start)}')">Save</button></div></div>`;
     if (S.backupDue(s, Date.now())) h += `<div class="card warn"><h2>Time for a backup</h2><div class="small">Last backup file: <b>${s.lastBackupAt ? fmtD(E.dn(s.lastBackupAt.slice(0, 10))) + ', ' + rel(s.lastBackupAt) : 'never'}</b>. A backup file keeps your numbers safe if the phone is lost or the browser is cleared.</div>
@@ -168,8 +174,8 @@
       <div class="pbar" role="progressbar" aria-label="Spent of this paycheck" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(spentPct)}" aria-valuetext="Spent ${m2(c.spent)} of ${money(Math.max(0, c.plan))}. Expected by now ${money(expected)}"><i style="width:${spentPct.toFixed(1)}%"></i><span class="mk" style="left:${expPct.toFixed(1)}%"></span></div>
       <div class="pl num"><span>Spent ${m2(c.spent)} of ${money(Math.max(0, c.plan))}</span><span>Expected by now ${money(expected)}</span></div>
       <div class="sub"><b>${money(c.left)}</b> left for ${plural(v.dleft, 'day')} · payday ${fmtDW(c.next)}</div>
-      <button class="why" onclick="A.toggleWhy()" aria-expanded="${ui.why}">${ui.why ? 'Hide the sum' : 'How is this worked out?'}</button>
-      ${ui.why ? `<div class="breakdown num">
+      <div class="cu-links"><button class="why" onclick="A.toggleWhy()" aria-expanded="${ui.why}">${ui.why ? 'Hide the sum' : 'How is this worked out?'}</button><button class="why" onclick="A.catchOpen()">Use my bank balance</button></div>
+      ${ui.why && rs ? catchBreakdown(v) : ui.why ? `<div class="breakdown num">
         <div class="row"><span>Paycheck, ${fmtD(c.start)}${s.pay.variable ? ` <button class="link" onclick="A.open('checkpay',{start:'${E.iso(c.start)}',F:{amount:${c.pay}}})">change</button>` : ''}</span><span>${m2(c.pay)}</span></div>
         ${c.carried ? `<div class="row"><span>Kept from last paycheck</span><span>+ ${m2(c.carried)}</span></div>` : ''}
         <div class="row"><span>Bills from this check (${c.lines.filter(l => l.counted > 0).length})</span><span>− ${m2(c.bills)}</span></div>
@@ -180,7 +186,7 @@
         <div class="row"><span>÷ ${plural(v.dleft, 'day')} (today to ${fmtD(c.next - 1)})</span><span><b>${money(v.perDay)} a day</b></span></div>
         <div class="tiny muted" style="padding:6px 0 10px">Spend less today and tomorrow's number goes up. Bills are counted on the paycheck before their due date. Extra debt payment: ${m2(s.plan.extra)} a month from Plan, spread over your paychecks.</div>
       </div>` : ''}</div>`;
-    if (v.tight) {
+    if (v.tight && !away.away) {
       const big = v.nxt.lines.filter(l => l.counted > 0 && l.kind !== 'setaside').sort((a, b) => b.amount - a.amount).slice(0, 2).map(l => esc(l.name.replace(/ minimum$/, '')));
       h += `<div class="note"><div class="ic">${IC.alert}</div><div><span class="nt">Next paycheck is ${v.nxtLeft < 0 ? 'short' : 'tight'}</span>
         After bills, your <b>${fmtD(v.nxt.start)}</b> check leaves <b>${money(v.nxtLeft)}</b> for ${plural(v.nxt.next - v.nxt.start, 'day')}.${big.length > 1 ? ` ${big[0]} and ${big[1]} both land in it.` : ''}
@@ -192,14 +198,14 @@
       ${c.spends.length ? '' : '<div class="tiny muted" style="margin-top:8px">Nothing logged since payday. For anything else, use the + button.</div>'}</div>`;
     const tile = ({ l, i }) => {
       const on = l.paid, isDebt = l.kind === 'debt' || (l.bill && l.bill.debtId), nm = l.name.replace(/ minimum$/, '');
-      return `<div class="tile ${on ? 'done' : ''} ${isDebt ? 'isdebt' : ''}"><div class="d">${DOW[E.dow(l.due)].toUpperCase()}</div>
+      return `<div class="tile ${on ? 'done' : ''} ${isDebt ? 'isdebt' : ''}"><div class="d">${l.late ? '<span class="latet">LATE</span>' : DOW[E.dow(l.due)].toUpperCase()}</div>
         <div class="n num"><span>${E.ymd(l.due).d}</span><button class="tick ${on ? 'on' : ''}" aria-pressed="${on}" aria-label="${on ? 'Paid' : 'Mark paid'}: ${esc(l.name)}, ${fmtDW(l.due)}" onclick="A.tick('cur',${i})">${on ? IC.check : ''}</button></div>
         <div class="w" title="${esc(l.name)}">${esc(nm)}</div><div class="a num ${l.kind === 'potbill' ? 'pot' : ''}">${m2(l.amount)}</div></div>`;
     };
-    const items = due.map((l, i) => ({ l, i })), rest = items.length - 3;
+    const items = due.map((l, i) => ({ l, i })).sort((a, b) => (b.l.late ? 1 : 0) - (a.l.late ? 1 : 0)), rest = items.length - 3;
     h += `<div class="card"><h2>Due before payday <button class="link" onclick="A.go('bills')">All bills</button></h2>
       ${due.length ? `<div class="strip">${items.slice(0, 3).map(tile).join('')}${rest > 0 ? `<button class="tile more" onclick="A.go('bills')" aria-label="${rest} more bills">+${rest}<br>more</button>` : ''}</div>` : '<div class="small muted">No bills in this paycheck.</div>'}
-      ${sets.length ? `<div class="tiny muted" style="margin-top:8px">Also set aside this check: ${sets.map(l => `${esc(l.bill.name)} ${m2(l.amount)}`).join(', ')}.</div>` : ''}
+      ${sets.length && !rs ? `<div class="tiny muted" style="margin-top:8px">Also set aside this check: ${sets.map(l => `${esc(l.bill.name)} ${m2(l.amount)}`).join(', ')}.</div>` : ''}
       ${due.some(l => l.kind === 'potbill') ? '<div class="tiny muted" style="margin-top:6px">Grey amounts are paid from what you set aside.</div>' : ''}
       ${due.some(l => l.kind === 'debt') ? '<div class="tiny muted" style="margin-top:6px">Tick a debt payment and its balance goes down by itself.</div>' : ''}</div>`;
     if (pl) {
@@ -223,12 +229,25 @@
     else h += `<div class="card"><h2>Debt-free</h2><div class="bignum2">Done ✓</div><div class="small muted">Every debt is paid off. Well done.</div></div>`;
     return h + `</div></div>`;
   }
+  /** The sum under the Today number after a catch-up. */
+  function catchBreakdown(v) {
+    const c = v.cur, rs = c.reset, n = c.lines.filter(l => l.counted > 0).length;
+    const row = (a, b, cls) => `<div class="row ${cls || ''}"><span>${a}</span><span>${b}</span></div>`;
+    return `<div class="breakdown num">${row(`Bank balance you typed, ${fmtD(E.dn(rs.date))}`, m2(rs.balance))}
+      ${rs.payLate ? row(`Paycheck, ${fmtD(c.start)}, still to land`, '+ ' + m2(c.pay)) : ''}
+      ${row(`Bills kept aside (${n})`, '− ' + m2(c.bills))}
+      ${c.pot ? row('Big bills, saved so far', '− ' + m2(c.pot)) : ''}${c.save ? row('Savings', '− ' + m2(c.save)) : ''}${c.extra ? row('Extra debt payment (your plan)', '− ' + m2(c.extra)) : ''}
+      ${row('Spent since you caught up', '− ' + m2(c.spent))}${row('Left until payday', m2(c.left), 'total')}
+      ${row(`÷ ${plural(v.dleft, 'day')} (today to ${fmtD(c.next - 1)})`, `<b>${money(v.perDay)} a day</b>`)}
+      <div class="tiny" style="padding:6px 0 0">From your next paycheck, the usual sum is back.</div>
+      <button class="why" onclick="A.catchUndo()">Undo this catch-up</button></div>`;
+  }
   function lineRow(l, where, i) {
     const on = l.paid;
     const kindPill = l.kind === 'debt' || (l.bill && l.bill.debtId) ? ' · <span class="pill amber">debt</span>' : l.kind === 'potbill' ? ' · <span class="pill">from set-aside</span>' : '';
     return `<div class="row"><div class="l" style="display:flex;gap:10px;align-items:center">
       <button class="tick ${on ? 'on' : ''}" aria-pressed="${on}" aria-label="${on ? 'Paid' : 'Mark paid'}: ${esc(l.name)}" onclick="A.tick('${where}',${i})">${on ? IC.check : ''}</button>
-      <div><div class="${on ? 'done' : ''}">${esc(l.name)}</div><div class="tiny muted">${fmtDW(l.due)}${kindPill}</div></div></div>
+      <div><div class="${on ? 'done' : ''}">${esc(l.name)}</div><div class="tiny muted">${fmtDW(l.due)}${l.late ? ' · <span class="pill amber">late</span>' : ''}${kindPill}</div></div></div>
       <div class="r num">${m2(l.amount)}</div></div>`;
   }
 
@@ -237,7 +256,7 @@
     const t = T(), c0 = E.checkAt(s.pay, t);
     const P = E.paydays(s.pay, c0.start - 400, c0.start + 400);
     const i = P.indexOf(c0.start) + off;
-    return { P, i, c: E.checkDetail(s, P, i) };
+    return { P, i, c: off === 0 ? E.today(s, t).cur : E.checkDetail(s, P, i) };
   }
   function billWhen(b) {
     if (b.often === 'once') return fmtIso(b.first);
@@ -267,12 +286,13 @@
       h += `<div class="grid2"><div><div class="card">
         <h2><span>${fmtD(c.start)} paycheck ${status}<div class="tiny muted" style="font-weight:400">covers ${fmtD(c.start)} – ${fmtD(c.next - 1)}${ui.checkOff === 0 ? ' · now' : ''}</div></span>
         <span class="nowrap"><button class="mv" aria-label="Earlier paycheck" onclick="A.checkOff(-1)">‹</button> <button class="mv" aria-label="Later paycheck" onclick="A.checkOff(1)">›</button></span></h2>
-        ${c.lines.map((l, i) => l.kind === 'setaside'
+        ${c.lines.map((l, i) => c.reset && l.kind === 'setaside' ? '' : l.kind === 'setaside'
           ? `<div class="row"><div class="l"><div>${esc(l.bill.name)} <span class="pill">set aside</span></div><div class="tiny muted">${E.OFTEN_LABEL[l.bill.often].toLowerCase()} ${m2(l.bill.amount)} → ${m2(l.amount)} a check</div></div><div class="r num">${m2(l.amount)}</div></div>`
           : ui.checkOff === 0 ? lineRow(l, 'bills', i)
           : `<div class="row"><div class="l"><div>${esc(l.name)}${l.kind === 'debt' ? ' <span class="pill amber">debt</span>' : ''}${l.kind === 'potbill' ? ' <span class="pill">from set-aside</span>' : ''}</div><div class="tiny muted">due ${fmtDW(l.due)}${l.paid ? ' · paid' : ''}</div></div><div class="r num">${l.kind === 'potbill' ? '<span class="muted">' + m2(l.amount) + '</span>' : m2(l.amount)}</div></div>`).join('') || '<div class="small muted">No bills in this paycheck.</div>'}
-        <div class="row total num"><span>From this paycheck</span><span>${m2(c.bills)}</span></div>
-        <div class="row small num"><span>Pay${c.payEntered ? '' : (s.pay.variable ? ' (usual)' : '')}</span><span>${m2(c.pay)}</span></div>
+        <div class="row total num"><span>${c.reset ? `Still to pay when you caught up, ${fmtD(E.dn(c.reset.date))}` : 'From this paycheck'}</span><span>${m2(c.bills)}</span></div>
+        <div class="row small num">${c.reset ? `<span>Bank balance you typed${c.reset.payLate ? ', plus your pay' : ''}</span><span>${m2(c.reset.balance + (c.reset.payLate ? c.pay : 0))}</span>` : `<span>Pay${c.payEntered ? '' : (s.pay.variable ? ' (usual)' : '')}</span><span>${m2(c.pay)}</span>`}</div>
+        ${c.reset && c.pot ? `<div class="row small num"><span>Big bills, saved so far</span><span>${m2(c.pot)}</span></div>` : ''}
         <div class="row small num"><span>Left after bills, savings and extra debt payment</span><span><b>${m2(c.plan)}</b></span></div>
       </div></div><div>${bigBillsNote()}
         <div class="card small muted">A bill is paid from the last paycheck on or before its due date, the same rule as the SheetMeadow Paycheck Planner. "One check earlier" moves it back one paycheck.</div></div></div>`;
@@ -598,7 +618,48 @@
     return { what: '', amount: '', other: false };
   }
 
+  /* ---------------- catch-up sheet (v1.1) ---------------- */
+  const cuInput = () => ({ balance: ui.F.balance, unpaid: ui.F.unpaid, off: ui.F.off, payLate: ui.F.payLate });
+  const billName = l => esc(l.name.replace(/ minimum$/, ''));
+  function catchResult(p, c) {
+    const short = c.ok && c.left < 0, can = short ? (ui.F.off.save ? 0 : p.save) + (ui.F.off.extra ? 0 : p.extra) : 0;
+    const what = [!ui.F.off.save && p.save ? 'savings' : '', !ui.F.off.extra && p.extra ? 'extra debt' : ''].filter(Boolean).join(' and ');
+    return `<div class="cu-res ${short ? 'short' : ''}"><div><div class="label">Safe to spend today</div><div class="v num">${c.ok ? money(c.perDay) + '<small> / day</small>' : '–'}</div></div>
+      <div class="small num" style="text-align:right">${!c.ok ? 'Type your balance<br>to see your number' : short ? `<b>${m2(-c.left)} short</b><br>until ${fmtD(p.cur.next)}` : `<b>${m2(c.left)}</b> for ${plural(p.days, 'day')},<br>until payday ${fmtDW(p.cur.next)}`}</div></div>
+      ${can > 0 ? `<button class="btn ghost block" id="cuSkip" style="margin-top:8px" onclick="A.catchSkip()">Skip ${what} (+${m2(can)})</button>` : ''}`;
+  }
+  function catchSheet() {
+    const p = ui.sheet.p, F = ui.F, c = S.catchSum(p, cuInput()), day = l => l.due === p.t ? 'due today' : `${l.due < p.t ? 'was due' : 'due'} ${fmtDW(l.due)}`;
+    const isDebt = l => l.kind === 'debt' || (l.bill && l.bill.debtId), pay = fmtD(p.cur.next);
+    const sw = (k, name, sub, amt) => amt > 0 ? `<div class="row"><div class="l"><div>${name}</div><div class="tiny muted">${sub}</div></div><div class="r" style="display:flex;gap:10px;align-items:center"><span class="num ${F.off[k] ? 'done' : ''}">${m2(amt)}</span><button class="switch ${F.off[k] ? '' : 'on'}" id="cu-${k}" role="switch" aria-checked="${!F.off[k]}" aria-label="Keep aside: ${name}" onclick="A.catchOff('${k}')"><i></i></button></div></div>` : '';
+    const row = l => `<div class="row"><div class="l"><div>${billName(l)}${l.late ? ' <span class="pill amber">late</span>' : ''}${isDebt(l) ? ' <span class="pill amber">debt</span>' : ''}</div><div class="tiny muted">${day(l)}</div></div><div class="r num">${m2(l.amount)}</div></div>`;
+    const n = p.past.length, allPaid = c.paidN === n;
+    return `<h3 style="margin-bottom:2px">${p.away ? 'Welcome back' : 'Use my bank balance'}</h3>
+      <div class="small muted">${p.away ? 'No need to fill in the days you missed. Start again from today.' : 'Your number starts fresh from today. Spends you logged are already in your balance.'}</div>${errBox()}
+      <label class="fl" for="cuBal">What's in your bank account right now?</label>
+      <div class="cu-amt"><span aria-hidden="true">${s.look.cur}</span><input class="field wide amtf num" id="cuBal" style="padding-left:${s.look.cur.length > 1 ? 62 : 38}px" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(F.balance || '')}" oninput="A.catchBal(this.value)" onkeydown="if(event.key==='Enter')A.catchSave()" autofocus></div>
+      <div class="hint">The account you spend from. Use the "available" balance if your bank shows one.</div>
+      ${p.askPay ? `<div class="fl" id="cuPayL">Is your ${fmtD(p.cur.start)} pay in this balance?</div><div class="seg" role="group" aria-labelledby="cuPayL">${[[false, 'Yes'], [true, 'Not yet']].map(([v, l]) => `<button type="button" id="cuPay${v ? 1 : 0}" class="${F.payLate === v ? 'on' : ''}" aria-pressed="${F.payLate === v}" onclick="A.catchPay(${v})">${l}</button>`).join('')}</div>${F.payLate ? `<div class="hint">Your usual ${m2(p.usualPay)} is added to the sum.</div>` : ''}` : ''}
+      <div class="cu-rows">${n ? `<button type="button" class="cu-row" id="cuA" aria-expanded="${F.openA}" onclick="A.catchFold('openA')"><span class="tick ${c.paidN ? 'on' : ''}" aria-hidden="true">${c.paidN ? IC.check : ''}</span><span class="g"><b>${allPaid ? `${plural(n, 'bill')} came due. Counted as paid` : `${c.paidN} of ${plural(n, 'bill')} counted as paid`}</b><small>Not right? Tap to change</small></span><b class="num">${m2(c.paidSum)}</b><span class="chev ${F.openA ? 'o' : ''}" aria-hidden="true">›</span></button>
+      ${F.openA ? `<div class="cu-in">${p.past.map(({ l }, i) => { const on = !F.unpaid.includes(l.key); return `<div class="row"><div class="l" style="display:flex;gap:10px;align-items:center"><button type="button" class="tick ${on ? 'on' : ''}" id="cuT${i}" aria-pressed="${on}" aria-label="Paid: ${esc(l.name)}, ${fmtDW(l.due)}" onclick="A.catchTick(${i})">${on ? IC.check : ''}</button><div><div>${billName(l)}${isDebt(l) ? ' <span class="pill amber">debt</span>' : ''}</div><div class="tiny muted">${on ? '' : 'not paid yet · '}${day(l)}</div></div></div><div class="r num">${m2(l.amount)}</div></div>`; }).join('')}
+        ${p.past.some(x => isDebt(x.l)) ? '<div class="hint" style="padding-bottom:4px">A debt payment counted as paid lowers that debt\'s balance too.</div>' : ''}</div>` : ''}` : ''}
+      <button type="button" class="cu-row" id="cuB" aria-expanded="${F.openB}" onclick="A.catchFold('openB')"><span class="cu-ic" aria-hidden="true">−</span><span class="g"><b>Kept aside until payday, <span class="nowrap">${pay}</span></b><small>Bills still to come and your plans</small></span><b class="num">${m2(c.held)}</b><span class="chev ${F.openB ? 'o' : ''}" aria-hidden="true">›</span></button>
+      ${F.openB ? `<div class="cu-in">${c.late.map(row).join('')}${c.coming.map(row).join('')}
+        ${sw('pot', 'Big bills', esc(s.bills.filter(E.isSetAside).map(b => b.name).join(', ')) + ': saved so far', p.pot)}${sw('save', 'Savings', 'your plan for this paycheck', p.save)}${sw('extra', 'Extra debt payment', 'your plan for this paycheck', p.extra)}
+        ${p.pot || p.save || p.extra ? '<div class="hint" style="padding-bottom:4px">Switch one off if you already moved the money, or want to skip it this time.</div>' : c.late.length + c.coming.length ? '' : '<div class="small muted" style="padding:8px 0">Nothing to keep aside.</div>'}</div>` : ''}</div>
+      ${p.long ? '<div class="hint" style="margin-bottom:8px">Away for over a month? After this, check your debt balances against your latest statements (Debts, then Update balance).</div>' : ''}
+      <div id="cuRes" aria-live="polite">${catchResult(p, c)}</div>
+      <button class="btn block cta" id="cuGo" style="margin-top:10px" ${c.ok ? '' : 'disabled'} onclick="A.catchSave()">Start from here</button>`;
+  }
+  /** Redraw the open catch-up sheet without losing the scroll place or the focus. */
+  function catchDraw() {
+    const box = document.querySelector('#sheet .sheet'), top = box ? box.scrollTop : 0, id = (document.activeElement || {}).id;
+    ui.sheet.noFocus = true; renderSheet();
+    const b2 = document.querySelector('#sheet .sheet'); if (b2) b2.scrollTop = top;
+    const f = (id && document.getElementById(id)) || document.getElementById('cuGo'); if (f) f.focus({ preventScroll: true });
+  }
   const SHEETS = {
+    catchup: catchSheet,
     bill() {
       return `<h3>${ui.sheet.id ? 'Edit bill' : 'Add a bill'}</h3><div class="small muted">Blue boxes are for you to fill in.</div>${errBox()}
         ${billFields()}
@@ -627,7 +688,7 @@
         <div class="btnrow" style="margin-top:8px"><button class="btn ghost" onclick="A.open('balance',{id:'${d.id}',F:{amount:'${d.balance}'}})">Update balance</button><button class="btn ghost" onclick="A.editDebt('${d.id}')">Edit</button></div>
         ${d.bnpl ? `<h2 class="sh2">Instalments</h2>${sched.map(p => `<div class="row small num"><span>${p.paid ? '✓ ' : ''}${fmtDW(p.due)}</span><span>${m2(p.amount)}</span></div>`).join('') || '<div class="small muted">None left.</div>'}` : ''}
         <h2 class="sh2">Payments</h2>
-        ${pays.length ? pays.slice(0, 30).map(p => `<div class="row small num"><span>${fmtIso(p.date)} · ${{ min: 'Payment', extra: 'Extra payment', leftover: 'Leftover to debt' }[p.kind] || 'Payment'}${p.key ? ' (ticked)' : ''}</span><span>${m2(p.amount)} <button class="x" aria-label="Remove payment" onclick="A.rmPayment('${p.id}')">×</button></span></div>`).join('') : '<div class="small muted">No payments logged yet. Tick it on Today or Bills, or use Log a payment.</div>'}
+        ${pays.length ? pays.slice(0, 30).map(p => `<div class="row small num"><span>${fmtIso(p.date)} · ${{ min: 'Payment', extra: 'Extra payment', leftover: 'Leftover to debt' }[p.kind] || 'Payment'}${p.key ? ' (ticked)' : ''}</span><span>${m2(p.shown != null ? p.shown : p.amount)} <button class="x" aria-label="Remove payment" onclick="A.rmPayment('${p.id}')">×</button></span></div>`).join('') : '<div class="small muted">No payments logged yet. Tick it on Today or Bills, or use Log a payment.</div>'}
         <h2 class="sh2">Details</h2>
         <div class="row small"><span>APR</span><span>${fmtApr(d.apr)}%</span></div>
         ${d.bnpl ? `<div class="row small"><span>Instalments</span><span>${m2(d.bnpl.each)} ${E.OFTEN_LABEL[d.bnpl.freq].toLowerCase()}, ${d.bnpl.n} in all</span></div>` : `<div class="row small"><span>Minimum</span><span>${m2(d.min)} a month, due the ${dueDay(d.due || 1)}</span></div>`}
@@ -678,7 +739,7 @@
     },
     spends() {
       const v = E.today(s, T());
-      return `<h3>Spent since payday</h3><div class="small muted">${fmtD(v.cur.start)} – today · ${m2(v.cur.spent)}</div>
+      return `<h3>Spent since payday</h3><div class="small muted">${fmtD(v.cur.start)} – today · ${m2(v.cur.spends.reduce((u, x) => u + x.amount, 0))}${v.cur.reset ? ` · ${m2(v.cur.spent)} since you caught up` : ''}</div>
         ${v.cur.spends.slice().reverse().map(x => `<div class="row small num"><span>${fmtD(E.dn(x.date))} · ${esc(x.what)}</span><span>${m2(x.amount)} <button class="x" aria-label="Remove" onclick="A.rmSpend('${x.id}',1)">×</button></span></div>`).join('') || '<div class="small muted">Nothing yet.</div>'}
         <div class="btnrow" style="margin-top:16px"><button class="btn ghost" onclick="A.close()">Close</button></div>`;
     },
@@ -817,6 +878,30 @@
     pick(k, v, rerender) { ui.F[k] = v; if (ui.setup) { render(); } else if (rerender) renderSheet(); },
     toggleWhy() { ui.why = !ui.why; render(); },
     openAdd(kind) { const k = kind || 'spend'; open('add', { kind: k, F: addDefaults(k) }); },
+    catchOpen() {
+      const p = S.catchView(s, T());
+      open('catchup', { p, F: { balance: '', unpaid: p.past.filter(x => !x.paid).map(x => x.l.key), off: {}, payLate: false, openA: false, openB: false } });
+    },
+    catchBal(v) {                                                       // only the result changes while typing, so the keyboard stays put
+      ui.F.balance = v; const c = S.catchSum(ui.sheet.p, cuInput());
+      document.getElementById('cuRes').innerHTML = catchResult(ui.sheet.p, c); document.getElementById('cuGo').disabled = !c.ok;
+    },
+    catchFold(k) { ui.F[k] = !ui.F[k]; catchDraw(); },
+    catchTick(i) { const k = ui.sheet.p.past[i].l.key, u = ui.F.unpaid; ui.F.unpaid = u.includes(k) ? u.filter(x => x !== k) : [...u, k]; catchDraw(); },
+    catchOff(k) { ui.F.off = Object.assign({}, ui.F.off, { [k]: !ui.F.off[k] }); catchDraw(); },
+    catchSkip() { ui.F.off = Object.assign({}, ui.F.off, { save: true, extra: true }); catchDraw(); },
+    catchPay(v) { ui.F.payLate = v; catchDraw(); },
+    catchSave() {
+      if (ui.sheet.p.t !== T()) { const F = ui.F; A.catchOpen(); ui.F.balance = F.balance; catchDraw(); return toast('It\'s a new day, so the bills were checked again'); }
+      const r = S.catchUp(s, T(), cuInput()); if (r.error) { ui.sheet.err = r.error; return renderSheet(); }
+      ui.sheet = null; ui.why = false; S.save(s, T()); render(); window.scrollTo(0, 0);
+      toast(`Caught up. Safe to spend today is ${money(E.today(s, T()).perDay)}`, { label: 'Undo', fn: () => A.catchUndo() });
+    },
+    catchUndo() { if (!S.undoCatchUp(s, T())) return; ui.why = false; commit('Undone. Your number and ticks are back as they were'); window.scrollTo(0, 0); },
+    upToDate() {
+      const was = JSON.stringify([s.checks, s.touched]); S.upToDate(s, T()); S.save(s, T()); render();
+      toast('OK, nothing changed', { label: 'Undo', fn: () => { const [c, k] = JSON.parse(was); s.checks = c; s.touched = k || undefined; commit(); } });
+    },
     quickSpend(what) { open('add', { kind: 'spend', F: { what, amount: '', other: false } }); },
     addKind(k) {
       if (k === 'bill' && S.capReached(s, 'bills')) return toast(`The demo keeps up to ${S.CAPS.bills} bills. Get the full app for more.`);
@@ -836,7 +921,7 @@
     },
     addDebtPick(id) { const d = debtById(id); ui.F.debtId = id; ui.F.amount = d ? String(d.bnpl ? d.bnpl.each : Math.min(d.min, d.balance)) : ''; renderSheet(); },
     saveAddPayment() {
-      const F = ui.F, r = S.logPayment(s, F.debtId, F.amount, F.date || E.iso(T()), F.extra ? 'extra' : 'min');
+      const F = ui.F, r = S.logPayment(s, F.debtId, F.amount, F.date || E.iso(T()), F.extra ? 'extra' : 'min', '', T());
       if (r.error) { ui.sheet.err = r.error; return renderSheet(); }
       ui.sheet = null; commit(r.paidOff ? 'Paid off! Its payment rolls into the next debt' : (F.extra ? 'Extra payment logged · date updated' : 'Payment logged'));
     },
@@ -860,8 +945,8 @@
       const v = E.today(s, T()); const r = S.leftover(s, v, action, T());
       commit(action === 'debt' ? `Extra payment of ${m2(r.amount || 0)} logged${r.paidOff ? '. Paid off!' : ''}` : 'Kept for spending: added to this paycheck');
     },
-    setPay(startIso) { const r = S.setCheckPay(s, startIso, document.getElementById('vpay').value); if (r.error) return toast(r.error); commit('Pay saved'); },
-    saveCheckPay() { const r = S.setCheckPay(s, ui.sheet.start, ui.F.amount); if (r.error) { ui.sheet.err = r.error; return renderSheet(); } ui.sheet = null; commit('Pay saved'); },
+    setPay(startIso) { const r = S.setCheckPay(s, startIso, document.getElementById('vpay').value, T()); if (r.error) return toast(r.error); commit('Pay saved'); },
+    saveCheckPay() { const r = S.setCheckPay(s, ui.sheet.start, ui.F.amount, T()); if (r.error) { ui.sheet.err = r.error; return renderSheet(); } ui.sheet = null; commit('Pay saved'); },
     nagLater() { s.backupNagAt = new Date().toISOString(); commit(); },
     billsTab(k) { ui.billsTab = k; ui.checkOff = 0; render(); },
     checkOff(d) { ui.checkOff += d; render(); },
@@ -875,6 +960,7 @@
     saveBill() {
       const r = readBill(ui.F); if (r.err) { ui.sheet.err = r.err; return renderSheet(); }
       const old = r.b.id && s.bills.find(x => x.id === r.b.id); if (old && old.note) r.b.note = old.note;
+      if (old && old.added) r.b.added = old.added; if (!old) r.b.added = E.iso(T());
       const u = S.upsert(s, 'bills', r.b); if (u.error) { ui.sheet.err = u.error; return renderSheet(); }
       ui.sheet = null; commit('Bill saved');
     },
@@ -886,19 +972,21 @@
     },
     saveDebt() {
       const r = readDebt(ui.F); if (r.err) { ui.sheet.err = r.err; return renderSheet(); }
+      const was = r.d.id && debtById(r.d.id);                            // the day the balance was typed, for the catch-up step
+      if (!was || was.balance !== r.d.balance) r.d.balAt = E.iso(T()); else if (was.balAt) r.d.balAt = was.balAt;
       const u = S.upsert(s, 'debts', r.d); if (u.error) { ui.sheet.err = u.error; return renderSheet(); }
       const id = u.ok.id; ui.sheet = null; commit('Debt saved'); open('debt', { id });
     },
     delDebt() { const id = ui.sheet.id; ask('Delete this debt?', 'Its payments are deleted too. This can\'t be undone (a backup file can bring it back).', 'Delete', () => { S.removeDebt(s, id); commit('Debt deleted'); }, true); },
     savePayment() {
-      const r = S.logPayment(s, ui.sheet.id, ui.F.amount, ui.F.date || E.iso(T()), ui.sheet.kind === 'extra' ? 'extra' : 'min');
+      const r = S.logPayment(s, ui.sheet.id, ui.F.amount, ui.F.date || E.iso(T()), ui.sheet.kind === 'extra' ? 'extra' : 'min', '', T());
       if (r.error) { ui.sheet.err = r.error; return renderSheet(); }
       const id = ui.sheet.id; commit(r.paidOff ? 'Paid off! Its payment rolls into the next debt' : (ui.sheet.kind === 'extra' ? 'Extra payment logged · date updated' : 'Payment logged')); open('debt', { id });
     },
     rmPayment(pid) { const id = ui.sheet.id; S.removePayment(s, pid); commit('Payment removed'); open('debt', { id }); },
     saveBalance() {
       const d = debtById(ui.sheet.id), a = E.r2(num(ui.F.amount)); if (!(a >= 0)) { ui.sheet.err = 'Type the balance.'; return renderSheet(); }
-      d.balance = a; if (a > d.orig) d.orig = a; d.accruedTo = E.ymOf(T()); const id = d.id; commit('Balance updated'); open('debt', { id });
+      d.balance = a; if (a > d.orig) d.orig = a; d.accruedTo = E.ymOf(T()); d.balAt = E.iso(T()); const id = d.id; commit('Balance updated'); open('debt', { id });
     },
     saveLump() {
       const a = E.r2(num(ui.F.amount)); if (!(a > 0)) { ui.sheet.err = 'Type the amount.'; return renderSheet(); }
@@ -973,14 +1061,14 @@
       const r = readBill(Object.assign({}, ui.F, { setAside: true })); ui.sheet = null;
       if (r.err) { st.err = r.err; return render(); }
       if (DEMO && st.bills.length >= S.CAPS.bills) { st.err = `The demo keeps up to ${S.CAPS.bills} bills.`; return render(); }
-      r.b.id = S.uid('b'); st.bills.push(r.b); st.err = null; ui.F = { often: ui.F.often || 'monthly' }; render();
+      r.b.id = S.uid('b'); r.b.added = E.iso(T()); st.bills.push(r.b); st.err = null; ui.F = { often: ui.F.often || 'monthly' }; render();
     },
     setupAddDebt() {
       const st = ui.setup; ui.sheet = { id: null };
       const r = readDebt(ui.F); ui.sheet = null;
       if (r.err) { st.err = r.err; return render(); }
       if (DEMO && st.debts.length >= S.CAPS.debts) { st.err = `The demo keeps up to ${S.CAPS.debts} debts.`; return render(); }
-      r.d.id = S.uid('d'); st.debts.push(r.d); st.err = null; ui.F = { type: ui.F.type || 'card' }; render();
+      r.d.id = S.uid('d'); r.d.balAt = E.iso(T()); st.debts.push(r.d); st.err = null; ui.F = { type: ui.F.type || 'card' }; render();
     },
     setupRm(what, i) { ui.setup[what].splice(i, 1); render(); },
     setupExtra(v) { ui.setup.extra = v; },
@@ -994,7 +1082,7 @@
       s.plan.extra = Math.max(0, E.r2(num(st.extra)) || 0);
       s.plan.custom = [...s.plan.custom.filter(id => ids.includes(id)), ...ids.filter(id => !s.plan.custom.includes(id))];
       s.debts.forEach(d => { if (!d.accruedTo) d.accruedTo = E.ymOf(T()); if (d.orig == null) d.orig = d.balance; });
-      s.sample = false; s.setupDone = true;
+      s.sample = false; s.setupDone = true; s.touched = E.iso(T());
       S.save(s, T()); st.step = 4; render(); window.scrollTo(0, 0);
     },
     setupDone() { ui.setup = null; go('today'); render(); },
@@ -1024,6 +1112,7 @@
   else if (op === 'addbill') A.editBill();
   else if (op && op.startsWith('add:')) { const q = op.split(':'); A.openAdd(q[1] || 'spend'); if (q[1] === 'spend' || !q[1]) { ui.F.amount = q[2] || ''; ui.F.what = q[3] || ''; ui.sheet.noFocus = true; renderSheet(); } }
   else if (op === 'adddebt') A.editDebt();
+  else if (op && op.startsWith('catch')) { const q = op.split(':'); A.catchOpen(); ui.F.balance = q[1] || ''; ui.F.openA = /a/.test(q[2] || ''); ui.F.openB = /b/.test(q[2] || ''); if (/u/.test(q[2] || '')) A.catchTick(ui.sheet.p.past.length - 1); ui.sheet.noFocus = true; renderSheet(); if (/s/.test(q[2] || '')) { A.catchSave(); if (/w/.test(q[2])) A.toggleWhy(); } }
   else if (op && op.startsWith('setup')) { A.setupStart(); ui.setup.step = +op.slice(5) || 1; if (ui.setup.step > 1) { ui.setup.pay = s.pay; ui.F = ui.setup.step === 2 ? { often: 'monthly' } : { type: 'card' }; } render(); }
   window.SMApp = { get state() { return s; }, ui, T };
 })();

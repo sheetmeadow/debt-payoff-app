@@ -6,7 +6,7 @@
   const { r2, dn, iso, ymd, mk } = E;
   const SCHEMA = 1;
   const APP_ID = 'sheetmeadow-debt-paycheck-app';
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const CAPS = { debts: 5, bills: 8, spends: 15 };
   const DEBT_TYPES = { card: 'Credit card', personal: 'Personal loan', car: 'Car loan', mortgage: 'Mortgage', student: 'Student loan', bnpl: 'Pay later (BNPL)', other: 'Other' };
   const CURRENCIES = ['$', '£', '€', 'A$', 'C$'];
@@ -30,7 +30,7 @@
   /** Sample data, dated around day t so it always looks alive. Labelled "Sample data" until cleared. */
   function sample(t, demo) {
     const s = blank(t);
-    s.sample = true; s.demo = !!demo;
+    s.sample = true; s.demo = !!demo; s.createdAt = iso(t) + 'T00:00:00.000Z';
     const T = ymd(t);
     const pay0 = t - ((E.dow(t) - 5 + 7) % 7);            // the last Friday (today if Friday) is payday
     const pay = s.pay; Object.assign(pay, { freq: 'biweekly', anchor: iso(pay0), amount: 1850, save: 100 });
@@ -133,13 +133,14 @@
     if (!p) return { error: 'Type an amount first, like 12 lunch' };
     if (capReached(s, 'spends')) return { error: `The demo keeps up to ${CAPS.spends} spends. Get the full app for more.`, cap: true };
     const x = { id: uid('s'), date: iso(t), what: p.what, amount: p.amount };
-    s.spends.push(x);
+    touch(s, t); s.spends.push(x);
     return { ok: x };
   }
   function removeSpend(s, id) { s.spends = s.spends.filter(x => x.id !== id); }
 
   /** Tick or untick a line from a check (bill, set-aside bill, or debt payment). */
   function toggleLine(s, line, t) {
+    touch(s, t);
     const on = !s.paid[line.key];
     if (on) s.paid[line.key] = true; else delete s.paid[line.key];
     const debtId = line.kind === 'debt' ? line.debt.id : (line.bill && line.bill.debtId);
@@ -157,9 +158,10 @@
     return { on, debt: d };
   }
   /** A payment typed on a debt (regular or extra). Lowers the balance. */
-  function logPayment(s, debtId, amount, date, kind, note) {
+  function logPayment(s, debtId, amount, date, kind, note, t) {
     const d = s.debts.find(x => x.id === debtId); const a = r2(num(amount));
     if (!d || !(a > 0)) return { error: 'Type the amount paid' };
+    if (t != null) touch(s, t);
     const amt = r2(Math.min(a, Math.max(0, d.balance)));
     s.payments.push({ id: uid('p'), debtId, date, amount: amt, kind: kind || 'extra', note: note || '' });
     d.balance = r2(d.balance - amt);
@@ -178,12 +180,13 @@
     if (action === 'keep') s.checks[curKey] = Object.assign({}, s.checks[curKey], { carried: r2(view.prev.left) });
     if (action === 'debt') {
       const pl = E.plan(s, t); const target = pl.order.find(id => { const d = s.debts.find(x => x.id === id); return d && d.balance > 0.005; });
-      if (target) return logPayment(s, target, view.prev.left, iso(t), 'leftover', 'Left over from the ' + iso(view.prev.start) + ' paycheck');
+      if (target) return logPayment(s, target, view.prev.left, iso(t), 'leftover', 'Left over from the ' + iso(view.prev.start) + ' paycheck', t);
     }
     return { ok: true };
   }
-  function setCheckPay(s, startIso, amount) {
+  function setCheckPay(s, startIso, amount, t) {
     const a = num(amount); if (!(a >= 0)) return { error: 'Type what came in' };
+    if (t != null) touch(s, t);
     s.checks[startIso] = Object.assign({}, s.checks[startIso], { amount: r2(a) });
     return { ok: true };
   }
@@ -209,6 +212,128 @@
     n.pay = Object.assign({}, s.pay);
     if (s.sample) n.pay.amount = 0;
     return n;
+  }
+
+  /* ---------------- catch-up: "Been away? Type your bank balance" (v1.1) ----------------
+     Rules: catch-up-design-spec-2026-12-25.md. The typed balance is kept on the current check as checks[start].reset. */
+  const AWAY_DAYS = 3;                                       // full days with nothing logged before the card shows
+  const checkOf = (s, start) => (s.checks[iso(start)] = s.checks[iso(start)] || {});
+  /** The last day something was logged (a spend, tick, payment, typed pay, or the setup). */
+  function lastTouch(s, t) {
+    const days = [s.touched, (s.createdAt || '').slice(0, 10), ...s.spends.map(x => x.date), ...s.payments.map(x => x.date)].filter(Boolean).map(dn).filter(d => d <= t);
+    return days.length ? Math.max(...days) : t;
+  }
+  /** Were days missed? A gap stays open after new logging, until a catch-up, "I'm up to date" or the next paycheck. */
+  function awayInfo(s, t) {
+    if (!(s.pay.amount > 0)) return { away: false, since: t };
+    const gap = (s.checks[iso(E.checkAt(s.pay, t).start)] || {}).gap;
+    const since = gap ? dn(gap) : lastTouch(s, t);
+    return { away: !!gap || t - since > AWAY_DAYS, since };
+  }
+  function markGap(s, t, since) {
+    const c = E.checkAt(s.pay, t); checkOf(s, c.start).gap = iso(since);
+    if (since < c.start) checkOf(s, c.prev).gap = iso(since);
+  }
+  function touch(s, t) { const a = awayInfo(s, t); if (a.away) markGap(s, t, a.since); s.touched = iso(t); }
+  function upToDate(s, t) {
+    const c = E.checkAt(s.pay, t); [c.start, c.prev].forEach(k => { if (s.checks[iso(k)]) delete s.checks[iso(k)].gap; });
+    s.touched = iso(t);
+  }
+  /** "You had $84 left" is only true when no days were missed in that paycheck. */
+  function leftoverOk(s, v) {
+    const p = s.checks[iso(v.prev.start)] || {};
+    return !p.leftover && !p.gap && !awayInfo(s, v.t).away;
+  }
+  /** Money that should be saved by now for the big bills (every 3/6/12 months), and the ones due before payday in full. */
+  function potSoFar(s, t, cur, open) {
+    const made = dn((s.createdAt || iso(t)).slice(0, 10));
+    return r2(s.bills.filter(E.isSetAside).reduce((u, b) => {
+      if (open.some(l => l.kind === 'potbill' && l.bill.id === b.id && l.due >= t)) return u + b.amount;
+      const last = E.dueDates(b, t - 800, cur.next - 1).filter(d => d < t || s.paid[`bill:${b.id}|${iso(d)}`]).pop();
+      const from = Math.max(E.checkAt(s.pay, Math.min(t, b.added ? Math.max(made, dn(b.added)) : made)).start, last != null ? last + 1 : -1e9);
+      return u + Math.min(b.amount, E.paydays(s.pay, from, cur.start).length * E.setAsidePerCheck(b, s.pay.freq));
+    }, 0));
+  }
+  /** What the catch-up sheet shows: bills due before today and not ticked, and what is still to come. */
+  function catchView(s, t) {
+    const info = awayInfo(s, t), cur = E.today(s, t).cur, since = E.checkAt(s.pay, info.since).start;
+    const P = E.paydays(s.pay, since - 130, cur.start + 130), i = P.indexOf(cur.start), open = cur.lines.slice();
+    // earlier paychecks since the last log, and bills the check before pays "one check earlier"
+    for (let k = Math.max(0, Math.min(i, P.indexOf(since)) - 1); k < i; k++)
+      E.checkDetail(s, P, k).lines.forEach(l => { if (l.due >= since && !open.some(x => x.key === l.key)) open.push(l); });
+    const all = open.filter(l => l.kind !== 'setaside' && !l.paid && l.amount > 0).sort((a, b) => a.due - b.due);
+    const left = {}; s.debts.forEach(d => { left[d.id] = Math.max(0, d.balance); });
+    const used = new Set(), past = [];
+    all.filter(l => l.due < t).forEach(l => {
+      const d = s.debts.find(x => x.id === (l.kind === 'debt' ? l.debt.id : l.bill.debtId));
+      if (!d) return past.push({ l, paid: !l.late, lowers: false });
+      // no lowering when the balance was typed after the due date, or the payment was logged by hand
+      const typed = dn(d.balAt || (s.createdAt || '1970-01-01').slice(0, 10)) > l.due && !d.bnpl;
+      const hand = !typed && s.payments.find(p => p.debtId === d.id && p.kind === 'min' && !p.key && !used.has(p.id) && Math.abs(dn(p.date) - l.due) <= 10);
+      if (hand) used.add(hand.id);
+      if (typed || hand) return past.push({ l, paid: !l.late, lowers: false });
+      const amount = l.kind === 'debt' ? r2(Math.min(l.amount, left[d.id])) : l.amount;
+      if (!(amount > 0)) return;
+      left[d.id] = r2(Math.max(0, left[d.id] - amount));
+      past.push({ l: amount === l.amount ? l : Object.assign({}, l, { amount }), paid: !l.late, lowers: true });
+    });
+    const paidExtra = s.payments.filter(p => p.kind === 'extra' && dn(p.date) >= cur.start && dn(p.date) <= t).reduce((u, p) => u + p.amount, 0);
+    const p = { s, t, cur, past, open: all, days: cur.next - t, since: info.since, away: info.away, long: info.away && t - info.since > 31,
+      askPay: t - cur.start <= 3, usualPay: cur.pay, save: s.pay.save || 0, extra: r2(Math.max(0, E.extraPerCheck(s) - paidExtra)), pot: potSoFar(s, t, cur, all) };
+    p.coming = catchSum(p, { balance: 0 }).coming;
+    return p;
+  }
+  /** The sum for what is typed so far. It runs the real catch-up on a copy, so the number shown is the number you get. */
+  function catchSum(p, F) {
+    const b = num(F.balance), ok = !isNaN(b), c = JSON.parse(JSON.stringify(p.s));
+    applyCatch(c, p.t, Object.assign({}, F, { balance: ok ? b : 0 }), p);
+    const v = E.today(c, p.t), cur = v.cur, un = new Set(F.unpaid || []), paid = p.past.filter(x => !un.has(x.l.key));
+    const lines = cur.lines.filter(l => l.counted > 0);
+    return { ok, perDay: v.perDay, left: cur.left, held: r2(cur.bills + cur.save + cur.extra + cur.pot), paidN: paid.length, paidSum: r2(paid.reduce((u, x) => u + x.l.amount, 0)),
+      coming: lines.filter(l => !l.late), late: lines.filter(l => l.late) };
+  }
+  const stored = l => ({ kind: l.kind, bill: l.bill && l.bill.id, debt: l.debt && l.debt.id, name: l.name, due: l.due, amount: l.amount, key: l.key });
+  /** F = {balance, unpaid: [keys], off: {pot, save, extra}, payLate}. */
+  function applyCatch(s, t, F, p) {
+    const un = new Set(F.unpaid || []), off = F.off || {}, start = p.cur.start, prev = E.checkAt(s.pay, t).prev;
+    const ck = checkOf(s, start), pk = checkOf(s, prev), ticked = [];
+    const undo = { touched: s.touched, gap: ck.gap || (p.away ? iso(p.since) : null), prevGap: pk.gap || null, prevLeftover: pk.leftover || null, reset: ck.reset || null };
+    const late = p.past.filter(x => un.has(x.l.key)).map(x => x.l);
+    p.past.filter(x => !un.has(x.l.key)).forEach(({ l, lowers }) => {
+      s.paid[l.key] = true; ticked.push(l.key);
+      const d = s.debts.find(x => x.id === (l.kind === 'debt' ? l.debt.id : l.bill.debtId)); if (!d) return;
+      const amt = lowers ? r2(Math.min(l.amount, Math.max(0, d.balance))) : 0;
+      s.payments.push({ id: uid('p'), debtId: d.id, date: iso(l.due), amount: amt, kind: 'min', key: l.key, shown: l.amount });
+      d.balance = r2(d.balance - amt);
+    });
+    const mine = new Set(p.cur.lines.map(l => l.key));
+    delete ck.gap; delete pk.gap; if (!pk.leftover) pk.leftover = 'skipped';     // that money is in the balance now
+    ck.reset = { date: iso(t), balance: r2(num(F.balance)), payLate: !!(F.payLate && p.askPay),
+      gone: p.cur.lines.filter(l => l.key && s.paid[l.key]).map(l => l.key), ticked, late: late.map(l => l.key), lateLines: late.map(stored),
+      added: p.open.filter(l => !mine.has(l.key) && (l.due >= t ? l.kind !== 'potbill' : un.has(l.key))).map(stored).concat(p.cur.lines.filter(l => l.late && un.has(l.key)).map(stored)),
+      spends: s.spends.filter(x => dn(x.date) >= start && dn(x.date) <= t).map(x => x.id),
+      pot: off.pot ? 0 : p.pot, save: off.save ? 0 : p.save, extra: off.extra ? 0 : p.extra, undo };
+    s.touched = iso(t);
+  }
+  function catchUp(s, t, F) {
+    if (isNaN(num(F.balance))) return { error: 'Type your bank balance first' };
+    applyCatch(s, t, F, catchView(s, t));
+    return { ok: true };
+  }
+  /** Puts the old number, ticks and debt balances back. Spends logged since are kept. Only until the next payday. */
+  function undoCatchUp(s, t) {
+    const c = E.checkAt(s.pay, t), ck = s.checks[iso(c.start)], r = ck && ck.reset; if (!r) return false;
+    const pk = checkOf(s, c.prev), u = r.undo;
+    r.ticked.forEach(k => {
+      if (!s.paid[k]) return; delete s.paid[k];
+      s.payments.filter(p => p.key === k).forEach(p => { const d = s.debts.find(x => x.id === p.debtId); if (d) d.balance = r2(d.balance + p.amount); });
+      s.payments = s.payments.filter(p => p.key !== k);
+    });
+    if (u.reset) ck.reset = u.reset; else delete ck.reset;
+    if (u.gap) ck.gap = u.gap; if (u.prevGap) pk.gap = u.prevGap;
+    if (u.prevLeftover) pk.leftover = u.prevLeftover; else delete pk.leftover;
+    if (u.touched) s.touched = u.touched; else delete s.touched;
+    return true;
   }
 
   /* ---------------- backup / restore / CSV ---------------- */
@@ -254,5 +379,5 @@
 
   root.SMStore = { SCHEMA, APP_ID, VERSION, CAPS, DEBT_TYPES, CURRENCIES, uid, blank, sample, migrate, load, save, key,
     totalDebt, origTotal, num, capReached, parseSpend, addSpend, removeSpend, toggleLine, logPayment, removePayment,
-    leftover, setCheckPay, upsert, removeDebt, removeBill, clearSample, backupText, restoreText, csv, backupDue };
+    leftover, setCheckPay, lastTouch, awayInfo, touch, upToDate, leftoverOk, catchView, catchSum, catchUp, undoCatchUp, upsert, removeDebt, removeBill, clearSample, backupText, restoreText, csv, backupDue };
 })(typeof window !== 'undefined' ? window : globalThis);
